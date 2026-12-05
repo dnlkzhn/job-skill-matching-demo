@@ -37,7 +37,7 @@ graded nDCG 0.7659 (zero-shot JobBERT: 0.7384), the same value as in the report.
 |---|---|
 | `MODEL_REPO` | Hugging Face repo id of the fine-tuned cross-encoder (default: `config.json`) |
 | `HF_TOKEN` | token to read the private model repo and to write feedback |
-| `FEEDBACK_REPO` | private Hugging Face dataset repo for feedback (uploaded every 5 minutes) |
+| `FEEDBACK_REPO` | private Hugging Face dataset repo for feedback (each save is uploaded immediately as its own file) |
 
 On Streamlit Community Cloud they are set in *App settings → Secrets*:
 

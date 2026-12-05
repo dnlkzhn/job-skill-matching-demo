@@ -6,9 +6,10 @@ Settings (Streamlit secrets or environment variables, all optional):
     MODEL_REPO     Hugging Face repo id of the fine-tuned cross-encoder
                    (default: config.json, then ../models/phase2_cross_encoder_jobbert)
     HF_TOKEN       token used to read a private model repo and to write feedback
-    FEEDBACK_REPO  private dataset repo id; when set together with HF_TOKEN, the
-                   feedback folder is uploaded there every 5 minutes
-    FEEDBACK_DIR   local folder for feedback files (default: ./feedback)
+                   (if unset, the local Hugging Face login is used)
+    FEEDBACK_REPO  private dataset repo id; every saved rating batch is uploaded there
+                   immediately as its own file data/<date>/<time>-<id>.jsonl
+    FEEDBACK_DIR   local folder for a backup copy of all feedback (default: ./feedback)
 """
 
 from __future__ import annotations
@@ -53,25 +54,39 @@ def get_matcher():
 
 
 @st.cache_resource
-def get_feedback_sink():
-    """One feedback file per app process; uploaded to the dataset repo every 5 minutes if configured."""
+def get_local_log():
+    """Backup copy of all feedback of this app process (lost on restart; the dataset upload is the record)."""
     folder = Path(os.environ.get("FEEDBACK_DIR", HERE / "feedback"))
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"feedback-{uuid.uuid4().hex[:8]}.jsonl"
-    lock = threading.Lock()
-    if os.environ.get("HF_TOKEN") and os.environ.get("FEEDBACK_REPO"):
-        from huggingface_hub import CommitScheduler
+    return folder / f"feedback-{uuid.uuid4().hex[:8]}.jsonl", threading.Lock()
 
-        scheduler = CommitScheduler(
-            repo_id=os.environ["FEEDBACK_REPO"], repo_type="dataset", folder_path=folder,
-            path_in_repo="data", every=5, private=True, token=os.environ["HF_TOKEN"],
-        )
-        lock = scheduler.lock
-    return path, lock
+
+def store_feedback(records: list[dict]) -> bool:
+    """Append to the local log and upload the batch at once; True if the upload succeeded."""
+    payload = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records).encode("utf-8")
+    with LOCAL_LOCK, open(LOCAL_LOG, "ab") as handle:
+        handle.write(payload)
+    repo = os.environ.get("FEEDBACK_REPO")
+    if not repo:
+        return False
+    from huggingface_hub import HfApi
+
+    now = datetime.now(timezone.utc)
+    path_in_repo = f"data/{now:%Y-%m-%d}/{now:%H%M%S}-{uuid.uuid4().hex[:8]}.jsonl"   # one file per save: no conflicts
+    api = HfApi(token=os.environ.get("HF_TOKEN") or None)
+    for attempt in range(2):
+        try:
+            api.upload_file(path_or_fileobj=payload, path_in_repo=path_in_repo, repo_id=repo,
+                            repo_type="dataset", commit_message=f"feedback: {len(records)} rating(s)")
+            return True
+        except Exception as error:  # network / rate limit: retry once, then keep the local copy only
+            print(f"feedback upload failed (attempt {attempt + 1}): {error!r}", flush=True)
+            time.sleep(1)
+    return False
 
 
 CFG, matcher = get_matcher()
-FEEDBACK_FILE, FEEDBACK_LOCK = get_feedback_sink()
+LOCAL_LOG, LOCAL_LOCK = get_local_log()
 
 st.markdown(
     """
@@ -134,7 +149,9 @@ if result:
                 "p_not_relevant": float(row["P(not relevant)"]),
                 "rating": RATINGS[rating], "comment": (comment or "").strip()[:500],
             } for row in (by_label[item] for item in selected)]
-            with FEEDBACK_LOCK, open(FEEDBACK_FILE, "a", encoding="utf-8") as handle:
-                for record in records:
-                    handle.write(json.dumps(record, ensure_ascii=False) + "\n")
-            st.success(f"Thank you! Saved ratings: {len(records)}")
+            with st.spinner("Saving…"):
+                uploaded = store_feedback(records)
+            if uploaded or not os.environ.get("FEEDBACK_REPO"):
+                st.success(f"Thank you! Saved ratings: {len(records)}")
+            else:
+                st.warning("Your rating could not be saved right now. Please try again in a minute.")
