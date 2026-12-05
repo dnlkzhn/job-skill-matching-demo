@@ -1,0 +1,6 @@
+[server]
+# The file watcher inspects every imported module and fails on torch; the app does not need hot reload.
+fileWatcherType = "none"
+
+[browser]
+gatherUsageStats = false

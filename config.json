@@ -1,0 +1,37 @@
+{
+  "app_version": "1.0.0",
+  "retriever_model": "TechWolf/JobBERT-v2",
+  "cross_encoder_repo": "dnlkozhan/spj-jobbert-skill-cross-encoder",
+  "cross_encoder_local_fallback": "../models/phase2_cross_encoder_jobbert",
+  "cross_encoder_backend": "torch",
+  "onnx_file": "model_int8.onnx",
+  "onnx_subfolder": "onnx",
+  "onnx_local_fallback": "../models/phase2_cross_encoder_jobbert_onnx",
+  "max_len": 48,
+  "K": 500,
+  "alpha": 0.05,
+  "t_rel": 0.01336478210662066,
+  "t_type": 0.6738124142484812,
+  "prior_shift": [
+    0.15731247307924748,
+    -1.9115543840495488,
+    -1.9075151885869
+  ],
+  "prior_shift_counts": {
+    "training_pool": [
+      2779608,
+      29940,
+      40452
+    ],
+    "cross_encoder_subsample": [
+      250000,
+      21316,
+      28684
+    ]
+  },
+  "sources": {
+    "K, alpha": "results/phase2_rerank_selected_params.json (ce_rerank)",
+    "t_rel, t_type": "results/phase2_cross_encoder_thresholds.json (ce_jobbert)",
+    "prior_shift": "log(class share in training pool) - log(class share in cross-encoder subsample), notebook 10"
+  }
+}

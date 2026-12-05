@@ -1,0 +1,12 @@
+# Streamlit Community Cloud (Python 3.12, CPU). Same library versions as the project's
+# requirements.txt; CPU build of PyTorch.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.14.1+cpu
+sentence-transformers==6.2.0
+transformers==5.20.2
+huggingface-hub==2.3.0
+numpy==2.2.6
+pandas==2.2.3
+scipy==1.15.3
+scikit-learn==1.7.2
+streamlit==1.68.0
