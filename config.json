@@ -1,12 +1,8 @@
 {
-  "app_version": "1.0.0",
+  "app_version": "1.1.0",
   "retriever_model": "TechWolf/JobBERT-v2",
   "cross_encoder_repo": "dnlkozhan/spj-jobbert-skill-cross-encoder",
   "cross_encoder_local_fallback": "../models/phase2_cross_encoder_jobbert",
-  "cross_encoder_backend": "torch",
-  "onnx_file": "model_int8.onnx",
-  "onnx_subfolder": "onnx",
-  "onnx_local_fallback": "../models/phase2_cross_encoder_jobbert_onnx",
   "max_len": 48,
   "K": 500,
   "alpha": 0.05,

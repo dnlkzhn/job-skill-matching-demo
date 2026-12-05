@@ -27,8 +27,9 @@ graded nDCG 0.7659 (zero-shot JobBERT: 0.7384), the same value as in the report.
 | `pipeline.py` | retrieval, cross-encoder, reranking and labels (same steps as notebooks 08, 10, 11) |
 | `config.json` | K, α, thresholds, prior-shift vector of the cross-encoder, model repo id |
 | `skills.csv` | ESCO skills of the development corpus (id, URI, name, aliases) |
-| `skill_embeddings.npy` | precomputed JobBERT-v2 mean-alias embeddings of the skills (9,052 × 1,024, float32) |
+| `skill_embeddings.npy` | precomputed JobBERT-v2 mean-alias embeddings of the skills (9,052 × 1,024, float32), built with `phase2_data.encode_mean_aliases` |
 | `requirements.txt` | pinned dependencies (CPU build of PyTorch) |
+| `.streamlit/config.toml` | Streamlit settings (file watcher off, no usage statistics) |
 
 ## Configuration (Streamlit secrets or environment variables)
 

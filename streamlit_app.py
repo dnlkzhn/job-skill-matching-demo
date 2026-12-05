@@ -1,6 +1,6 @@
 """Streamlit demo of the best Phase 2 system (JobBERT retrieval + cross-encoder reranking).
 
-Same pipeline and feedback format as app.py (Gradio); only the interface differs.
+Feedback is logged as JSON lines and uploaded to a private Hugging Face dataset.
 
 Settings (Streamlit secrets or environment variables, all optional):
     MODEL_REPO     Hugging Face repo id of the fine-tuned cross-encoder
@@ -25,7 +25,7 @@ import streamlit as st
 
 HERE = Path(__file__).resolve().parent
 TOP_N = 30
-SHOWN_COLUMNS = ["rank", "skill", "label", "P(core)", "P(contextual)", "P(not relevant)"]
+SHOWN_COLUMNS = ["rank", "skill", "label"]   # probabilities are logged with feedback, not shown
 RATINGS = {
     "👍 relevant, type correct": "up",
     "👎 not relevant": "down",
@@ -77,14 +77,8 @@ st.markdown(
     """
 # Job–skill matching (TalentCLEF 2026 Task B)
 
-**SK:** Študentský projekt z predmetu Spracovanie prirodzeného jazyka (TUKE). Zadajte názov pracovnej pozície
-v angličtine. Systém zoradí 9 052 zručností ESCO: model JobBERT-v2 vyberie 500 kandidátov, cross-encoder odhadne
-pre každého pravdepodobnosť, že je zručnosť **core** (základná, potrebná vždy), **contextual** (potrebná iba
-v niektorých variantoch povolania) alebo **not relevant**, a kandidáti sa podľa toho preusporiadajú.
-Pomôžte nám ohodnotiť výsledky: vyberte zručnosti, zvoľte hodnotenie a kliknite na *Uložiť*.
-
-**EN:** Student project (Natural Language Processing course, TUKE). Enter an English job title. The system ranks
-9,052 ESCO skills: JobBERT-v2 retrieves 500 candidates, a cross-encoder estimates whether each skill is **core**
+Student project (Natural Language Processing course, TUKE). Enter an English job title. The system ranks
+9,052 ESCO skills: JobBERT-v2 retrieves 500 candidates, a cross-encoder decides whether each skill is **core**
 (always needed), **contextual** (needed only in some variants of the job) or **not relevant**, and the candidates
 are reranked. Please rate the results: select skills, choose a rating and click *Save*.
 
@@ -94,14 +88,14 @@ Feedback stores only the job title, the rated skills, your rating and optional c
 
 with st.form("search"):
     col_title, col_button = st.columns([4, 1], vertical_alignment="bottom")
-    title = col_title.text_input("Názov pozície / job title", placeholder="e.g. data scientist")
-    submitted = col_button.form_submit_button("Hľadať / Search", type="primary", width="stretch")
-st.caption("Príklady / examples: " + ", ".join(EXAMPLES))
+    title = col_title.text_input("Job title", placeholder="e.g. data scientist")
+    submitted = col_button.form_submit_button("Search", type="primary", width="stretch")
+st.caption("Examples: " + ", ".join(EXAMPLES))
 
 if submitted:
     title = (title or "").strip()
     if not title:
-        st.error("Zadajte názov pracovnej pozície / enter a job title.")
+        st.error("Enter a job title.")
     else:
         with st.spinner("Ranking 9,052 skills…"):
             start = time.perf_counter()
@@ -116,22 +110,20 @@ if result:
     table = pd.DataFrame(result["rows"])
     st.markdown(f"**{result['title']}** — {len(matcher.skills):,} ESCO skills ranked in "
                 f"{result['seconds']:.1f} s. Showing the top {TOP_N}.")
-    st.dataframe(table[SHOWN_COLUMNS], hide_index=True, width="stretch",
-                 column_config={c: st.column_config.NumberColumn(format="%.3f")
-                                for c in ("P(core)", "P(contextual)", "P(not relevant)")})
+    st.dataframe(table[SHOWN_COLUMNS], hide_index=True, width="stretch")
 
-    st.markdown("### Hodnotenie / feedback")
+    st.markdown("### Feedback")
     by_label = {f"{r['rank']}. {r['skill']}": r for r in result["rows"]}
     with st.form("feedback", clear_on_submit=True):
-        selected = st.multiselect("Zručnosti na hodnotenie / skills to rate", list(by_label))
-        rating = st.radio("Hodnotenie vybraných zručností / rating of the selected skills", list(RATINGS), index=None)
-        comment = st.text_input("Komentár (nepovinný) / comment (optional)")
-        saved = st.form_submit_button("Uložiť / Save")
+        selected = st.multiselect("Skills to rate", list(by_label))
+        rating = st.radio("Rating of the selected skills", list(RATINGS), index=None)
+        comment = st.text_input("Comment (optional)")
+        saved = st.form_submit_button("Save")
     if saved:
         if not selected:
-            st.error("Vyberte aspoň jednu zručnosť / select at least one skill.")
+            st.error("Select at least one skill.")
         elif rating is None:
-            st.error("Vyberte hodnotenie / choose a rating.")
+            st.error("Choose a rating.")
         else:
             now = datetime.now(timezone.utc).isoformat(timespec="seconds")
             records = [{
@@ -145,4 +137,4 @@ if result:
             with FEEDBACK_LOCK, open(FEEDBACK_FILE, "a", encoding="utf-8") as handle:
                 for record in records:
                     handle.write(json.dumps(record, ensure_ascii=False) + "\n")
-            st.success(f"Ďakujeme! Uložené hodnotenia / saved ratings: {len(records)}")
+            st.success(f"Thank you! Saved ratings: {len(records)}")
