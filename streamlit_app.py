@@ -14,6 +14,7 @@ Settings (Streamlit secrets or environment variables, all optional):
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import threading
@@ -22,17 +23,24 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+import pandas as pd
 import streamlit as st
 
 HERE = Path(__file__).resolve().parent
-TOP_N = 30
-SHOWN_COLUMNS = ["rank", "skill", "label"]   # probabilities are logged with feedback, not shown
+PAGE_SIZE = 25
 RATINGS = {
     "👍 relevant, type correct": "up",
     "👎 not relevant": "down",
-    "🔄 relevant, but wrong type (core ↔ contextual)": "wrong_type",
+    "🔄 relevant, wrong type": "wrong_type",
 }
-EXAMPLES = ["data scientist", "nurse", "welder", "accountant", "software developer"]
+SORTS = {
+    "Rank": (["rank"], [True]),
+    "Skill A–Z": (["skill_key", "rank"], [True, True]),
+    "Skill Z–A": (["skill_key", "rank"], [False, True]),
+    "Type (core first)": (["type_order", "rank"], [True, True]),
+}
+TYPE_ORDER = {"core": 0, "contextual": 1, "not relevant": 2}
+EXPORT_COLUMNS = ["rank", "skill", "label", "esco_uri"]
 
 st.set_page_config(page_title="Job–skill matching", page_icon="🧭", layout="wide")
 
@@ -51,6 +59,13 @@ from pipeline import SkillMatcher, load_config  # noqa: E402  (after the environ
 def get_matcher():
     cfg = load_config()
     return cfg, SkillMatcher(config=cfg)
+
+
+@st.cache_data
+def get_job_titles() -> list[str]:
+    """ESCO occupation names offered as suggestions (any other title can be typed as well)."""
+    path = HERE / "job_titles.txt"
+    return path.read_text(encoding="utf-8").splitlines() if path.exists() else []
 
 
 @st.cache_resource
@@ -85,17 +100,38 @@ def store_feedback(records: list[dict]) -> bool:
     return False
 
 
+def export_files(table: pd.DataFrame, title: str) -> dict[str, tuple[bytes, str, str]]:
+    """The full result in three formats: format -> (bytes, file name, MIME type)."""
+    data = table[EXPORT_COLUMNS].rename(columns={"label": "type"})
+    stem = "skills-" + "".join(c if c.isalnum() else "-" for c in title.lower()).strip("-")[:60]
+    excel = io.BytesIO()
+    data.to_excel(excel, index=False, sheet_name="skills")
+    payload = {"job_title": title, "app_version": CFG["app_version"], "skills": data.to_dict("records")}
+    return {
+        "CSV": (data.to_csv(index=False).encode("utf-8-sig"), f"{stem}.csv", "text/csv"),
+        "Excel": (excel.getvalue(), f"{stem}.xlsx",
+                  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+        "JSON": (json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8"), f"{stem}.json",
+                 "application/json"),
+    }
+
+
+def change_page(step: int, n_pages: int) -> None:
+    st.session_state["page"] = min(max(st.session_state.get("page", 1) + step, 1), n_pages)
+
+
 CFG, matcher = get_matcher()
 LOCAL_LOG, LOCAL_LOCK = get_local_log()
+K = int(CFG["K"])
 
 st.markdown(
-    """
+    f"""
 # Job–skill matching (TalentCLEF 2026 Task B)
 
 Student project (Natural Language Processing course, TUKE). Enter an English job title. The system ranks
-9,052 ESCO skills: JobBERT-v2 retrieves 500 candidates, a cross-encoder decides whether each skill is **core**
+9,052 ESCO skills: JobBERT-v2 retrieves {K} candidates, a cross-encoder decides whether each skill is **core**
 (always needed), **contextual** (needed only in some variants of the job) or **not relevant**, and the candidates
-are reranked. Please rate the results: select skills, choose a rating and click *Save*.
+are reranked. Please rate the results directly in the table and click *Save ratings*.
 
 Feedback stores only the job title, the rated skills, your rating and optional comment — no personal data.
 """
@@ -103,9 +139,10 @@ Feedback stores only the job title, the rated skills, your rating and optional c
 
 with st.form("search"):
     col_title, col_button = st.columns([4, 1], vertical_alignment="bottom")
-    title = col_title.text_input("Job title", placeholder="e.g. data scientist")
+    title = col_title.selectbox(
+        "Job title", options=get_job_titles(), index=None, accept_new_options=True,
+        placeholder="Start typing, e.g. data scientist — pick a suggestion or use your own title")
     submitted = col_button.form_submit_button("Search", type="primary", width="stretch")
-st.caption("Examples: " + ", ".join(EXAMPLES))
 
 if submitted:
     title = (title or "").strip()
@@ -114,44 +151,82 @@ if submitted:
     else:
         with st.spinner("Ranking 9,052 skills…"):
             start = time.perf_counter()
-            table = matcher.top(title, n=TOP_N)
+            table = matcher.top(title, n=K)
             seconds = time.perf_counter() - start
-        st.session_state["result"] = {"title": title, "rows": table.to_dict("records"), "seconds": seconds}
+        st.session_state["result"] = {"title": title, "rows": table.to_dict("records"), "seconds": seconds,
+                                      "id": uuid.uuid4().hex[:8]}
+        st.session_state["page"] = 1
 
 result = st.session_state.get("result")
 if result:
-    import pandas as pd
-
     table = pd.DataFrame(result["rows"])
-    st.markdown(f"**{result['title']}** — {len(matcher.skills):,} ESCO skills ranked in "
-                f"{result['seconds']:.1f} s. Showing the top {TOP_N}.")
-    st.dataframe(table[SHOWN_COLUMNS], hide_index=True, width="stretch")
+    table["skill_key"] = table["skill"].str.lower()
+    table["type_order"] = table["label"].map(TYPE_ORDER)
+    n_pages = -(-len(table) // PAGE_SIZE)
 
-    st.markdown("### Feedback")
-    by_label = {f"{r['rank']}. {r['skill']}": r for r in result["rows"]}
-    with st.form("feedback", clear_on_submit=True):
-        selected = st.multiselect("Skills to rate", list(by_label))
-        rating = st.radio("Rating of the selected skills", list(RATINGS), index=None)
-        comment = st.text_input("Comment (optional)")
-        saved = st.form_submit_button("Save")
+    st.markdown(f"**{result['title']}** — {len(matcher.skills):,} ESCO skills ranked in "
+                f"{result['seconds']:.1f} s. Showing the top {len(table)} in pages of {PAGE_SIZE}.")
+
+    col_sort, col_prev, col_page, col_next = st.columns([2, 1, 2, 1], vertical_alignment="bottom")
+    sort_by = col_sort.selectbox("Sort by", list(SORTS))
+    st.session_state["page"] = min(max(st.session_state.get("page", 1), 1), n_pages)
+    col_prev.button("◀ Previous", width="stretch", on_click=change_page, args=(-1, n_pages),
+                    disabled=st.session_state["page"] <= 1)
+    col_page.selectbox("Page", list(range(1, n_pages + 1)), key="page",
+                       format_func=lambda p: f"Page {p} of {n_pages}")
+    col_next.button("Next ▶", width="stretch", on_click=change_page, args=(1, n_pages),
+                    disabled=st.session_state["page"] >= n_pages)
+
+    columns, ascending = SORTS[sort_by]
+    ordered = table.sort_values(columns, ascending=ascending, kind="stable").reset_index(drop=True)
+    page = st.session_state["page"]
+    view = ordered.iloc[(page - 1) * PAGE_SIZE: page * PAGE_SIZE].copy()
+    view["rating"] = None
+    view["comment"] = ""
+
+    with st.form(f"ratings-{result['id']}-{sort_by}-{page}", clear_on_submit=True):
+        edited = st.data_editor(
+            view[["rank", "skill", "label", "rating", "comment"]],
+            hide_index=True, width="stretch", num_rows="fixed",
+            disabled=["rank", "skill", "label"],
+            column_config={
+                "rank": st.column_config.NumberColumn("Rank", width="small"),
+                "skill": st.column_config.TextColumn("Skill", width="large"),
+                "label": st.column_config.TextColumn("Type", width="small"),
+                "rating": st.column_config.SelectboxColumn("Your rating", options=list(RATINGS), width="medium"),
+                "comment": st.column_config.TextColumn("Comment (optional)", max_chars=500),
+            },
+        )
+        saved = st.form_submit_button("Save ratings")
+    st.caption("Ratings are saved per page: click *Save ratings* before you change the page or the sorting.")
+
     if saved:
-        if not selected:
-            st.error("Select at least one skill.")
-        elif rating is None:
-            st.error("Choose a rating.")
+        rated = edited[edited["rating"].notna()]
+        if rated.empty:
+            st.error("Choose a rating for at least one skill.")
         else:
             now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-            records = [{
-                "timestamp_utc": now, "app_version": CFG["app_version"], "frontend": "streamlit",
-                "query": result["title"], "rank": int(row["rank"]), "skill": row["skill"],
-                "esco_uri": row["esco_uri"], "predicted_label": row["label"],
-                "p_core": float(row["P(core)"]), "p_contextual": float(row["P(contextual)"]),
-                "p_not_relevant": float(row["P(not relevant)"]),
-                "rating": RATINGS[rating], "comment": (comment or "").strip()[:500],
-            } for row in (by_label[item] for item in selected)]
+            by_rank = table.set_index("rank")
+            records = []
+            for _, row in rated.iterrows():
+                full = by_rank.loc[int(row["rank"])]
+                records.append({
+                    "timestamp_utc": now, "app_version": CFG["app_version"], "frontend": "streamlit",
+                    "query": result["title"], "rank": int(row["rank"]), "skill": row["skill"],
+                    "esco_uri": full["esco_uri"], "predicted_label": full["label"],
+                    "p_core": float(full["P(core)"]), "p_contextual": float(full["P(contextual)"]),
+                    "p_not_relevant": float(full["P(not relevant)"]),
+                    "rating": RATINGS[row["rating"]],
+                    "comment": "" if pd.isna(row["comment"]) else str(row["comment"]).strip()[:500],
+                })
             with st.spinner("Saving…"):
                 uploaded = store_feedback(records)
             if uploaded or not os.environ.get("FEEDBACK_REPO"):
                 st.success(f"Thank you! Saved ratings: {len(records)}")
             else:
                 st.warning("Your rating could not be saved right now. Please try again in a minute.")
+
+    st.markdown("**Download all results**")
+    download_cols = st.columns(3)
+    for col, (name, (data, filename, mime)) in zip(download_cols, export_files(ordered, result["title"]).items()):
+        col.download_button(name, data=data, file_name=filename, mime=mime, width="stretch", on_click="ignore")

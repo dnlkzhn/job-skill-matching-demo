@@ -1,5 +1,5 @@
 {
-  "app_version": "1.2.0",
+  "app_version": "1.3.0",
   "retriever_model": "TechWolf/JobBERT-v2",
   "cross_encoder_repo": "dnlkozhan/spj-jobbert-skill-cross-encoder",
   "cross_encoder_local_fallback": "../models/phase2_cross_encoder_jobbert",

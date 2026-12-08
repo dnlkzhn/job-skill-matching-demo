@@ -15,6 +15,11 @@ Task B development corpus:
 3. the 500 candidates are reranked by `0.05 · cosine + 0.95 · (P(contextual) + 2·P(core))`;
 4. the shown label uses the two-step thresholds tuned on the development `tune` queries.
 
+The app shows all 500 reranked skills in pages of 25 and can sort them by rank, by name
+or by type. Users rate skills directly in the table, can download the full result as CSV,
+Excel or JSON, and get ESCO occupation names as suggestions while typing a job title
+(any other title can be entered as well).
+
 K = 500, α = 0.05 and the thresholds are the values selected in notebooks 10–11
 (`config.json`). On the 152 held-out development `test` queries this pipeline gives
 graded nDCG 0.7659 (zero-shot JobBERT: 0.7384), the same value as in the report.
@@ -27,6 +32,7 @@ graded nDCG 0.7659 (zero-shot JobBERT: 0.7384), the same value as in the report.
 | `pipeline.py` | retrieval, cross-encoder, reranking and labels (same steps as notebooks 08, 10, 11) |
 | `config.json` | K, α, thresholds, prior-shift vector of the cross-encoder, model repo id |
 | `skills.csv` | ESCO skills of the development corpus (id, URI, name, aliases) |
+| `job_titles.txt` | 3,039 ESCO occupation names used as job title suggestions (first term per occupation in `jobid2terms.json` of the Task B training data) |
 | `skill_embeddings.npy` | precomputed JobBERT-v2 mean-alias embeddings of the skills (9,052 × 1,024, float32), built with `phase2_data.encode_mean_aliases` |
 | `requirements.txt` | pinned dependencies (CPU build of PyTorch) |
 | `.streamlit/config.toml` | Streamlit settings (file watcher off, no usage statistics) |
