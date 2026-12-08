@@ -156,19 +156,42 @@ if submitted:
         st.session_state["result"] = {"title": title, "rows": table.to_dict("records"), "seconds": seconds,
                                       "id": uuid.uuid4().hex[:8]}
         st.session_state["page"] = 1
+        st.session_state["skill_filter"] = ""
 
 result = st.session_state.get("result")
 if result:
     table = pd.DataFrame(result["rows"])
     table["skill_key"] = table["skill"].str.lower()
     table["type_order"] = table["label"].map(TYPE_ORDER)
-    n_pages = -(-len(table) // PAGE_SIZE)
+    counts = table["label"].value_counts()
 
     st.markdown(f"**{result['title']}** — {len(matcher.skills):,} ESCO skills ranked in "
                 f"{result['seconds']:.1f} s. Showing the top {len(table)} in pages of {PAGE_SIZE}.")
+    st.markdown(" · ".join(f"**{int(counts.get(label, 0))}** {label}" for label in TYPE_ORDER)
+                + f" in the top {len(table)}")
 
-    col_sort, col_prev, col_page, col_next = st.columns([2, 1, 2, 1], vertical_alignment="bottom")
+    col_search, col_sort = st.columns([3, 2], vertical_alignment="bottom")
+    query = col_search.text_input("Search in results", key="skill_filter",
+                                  placeholder="e.g. python, safety, customer").strip()
     sort_by = col_sort.selectbox("Sort by", list(SORTS))
+
+    columns, ascending = SORTS[sort_by]
+    ordered = table.sort_values(columns, ascending=ascending, kind="stable").reset_index(drop=True)
+    shown = ordered[ordered["skill_key"].str.contains(query.lower(), regex=False)] if query else ordered
+
+    download_cols = st.columns([2, 1, 1, 1], vertical_alignment="center")
+    download_cols[0].markdown(f"**Download all {len(ordered)} results** (current sorting)")
+    for col, (name, (data, filename, mime)) in zip(download_cols[1:], export_files(ordered, result["title"]).items()):
+        col.download_button(name, data=data, file_name=filename, mime=mime, width="stretch", on_click="ignore")
+
+    if query:
+        st.caption(f"{len(shown)} of {len(table)} skills contain “{query}”.")
+    if shown.empty:
+        st.info("No skill in the results matches your search.")
+        st.stop()
+    n_pages = -(-len(shown) // PAGE_SIZE)
+
+    col_prev, col_page, col_next = st.columns([1, 2, 1], vertical_alignment="bottom")
     st.session_state["page"] = min(max(st.session_state.get("page", 1), 1), n_pages)
     col_prev.button("◀ Previous", width="stretch", on_click=change_page, args=(-1, n_pages),
                     disabled=st.session_state["page"] <= 1)
@@ -177,14 +200,13 @@ if result:
     col_next.button("Next ▶", width="stretch", on_click=change_page, args=(1, n_pages),
                     disabled=st.session_state["page"] >= n_pages)
 
-    columns, ascending = SORTS[sort_by]
-    ordered = table.sort_values(columns, ascending=ascending, kind="stable").reset_index(drop=True)
     page = st.session_state["page"]
-    view = ordered.iloc[(page - 1) * PAGE_SIZE: page * PAGE_SIZE].copy()
+    view = shown.iloc[(page - 1) * PAGE_SIZE: page * PAGE_SIZE].copy()
     view["rating"] = None
     view["comment"] = ""
 
-    with st.form(f"ratings-{result['id']}-{sort_by}-{page}", clear_on_submit=True):
+    form_key = f"ratings-{result['id']}-{sort_by}-{page}-{uuid.uuid5(uuid.NAMESPACE_URL, query).hex[:8]}"
+    with st.form(form_key, clear_on_submit=True):
         edited = st.data_editor(
             view[["rank", "skill", "label", "rating", "comment"]],
             hide_index=True, width="stretch", num_rows="fixed",
@@ -198,7 +220,7 @@ if result:
             },
         )
         saved = st.form_submit_button("Save ratings")
-    st.caption("Ratings are saved per page: click *Save ratings* before you change the page or the sorting.")
+    st.caption("Ratings are saved per page: click *Save ratings* before you change the page, the sorting or the search.")
 
     if saved:
         rated = edited[edited["rating"].notna()]
@@ -225,8 +247,3 @@ if result:
                 st.success(f"Thank you! Saved ratings: {len(records)}")
             else:
                 st.warning("Your rating could not be saved right now. Please try again in a minute.")
-
-    st.markdown("**Download all results**")
-    download_cols = st.columns(3)
-    for col, (name, (data, filename, mime)) in zip(download_cols, export_files(ordered, result["title"]).items()):
-        col.download_button(name, data=data, file_name=filename, mime=mime, width="stretch", on_click="ignore")
